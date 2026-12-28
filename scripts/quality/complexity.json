@@ -1,0 +1,10 @@
+{
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "jsPlugins": [{ "name": "sonarjs", "specifier": "eslint-plugin-sonarjs" }],
+  "rules": {
+    "sonarjs/cognitive-complexity": ["error", 15],
+    "complexity": ["error", { "max": 20, "variant": "modified" }],
+    "max-depth": ["error", 4]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "minLines": 6,
+  "minTokens": 40,
+  "ignore": [
+    "**/*.d.ts",
+    "**/*.min.*",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/fixtures/**",
+    "**/generated/**",
+    "**/__generated__/**"
+  ]
+}

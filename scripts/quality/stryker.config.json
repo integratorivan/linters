@@ -1,0 +1,11 @@
+{
+  "mutate": ["apps/api/src/work/timer-rules.ts"],
+  "coverageAnalysis": "off",
+  "concurrency": 2,
+  "commandRunner": {
+    "command": "node --import ./register-tsx.mjs --test apps/api/src/timer-rules.test.ts"
+  },
+  "reporters": ["json"],
+  "jsonReporter": { "fileName": "mutation.json" },
+  "thresholds": { "break": null }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@atlasfactory/demos",
+  "private": true,
+  "type": "module",
+  "description": "Animated Atlas Factory product demos on the stageshow kit, shared by the landing and the app's onboarding.",
+  "exports": {
+    "./*": "./src/*.tsx",
+    "./article-scenes": "./src/article-scenes.ts",
+    "./data": "./src/data.ts",
+    "./sizes": "./src/sizes.ts",
+    "./bento/sizes": "./src/bento/sizes.ts"
+  },
+  "dependencies": {
+    "@atlasfactory/icons": "*",
+    "@atlasfactory/time-format": "*",
+    "@reatom/core": "1001.3.0",
+    "@reatom/react": "1001.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "jsdom": "^29.1.1",
+    "tsx": "^4.23.15"
+  },
+  "scripts": {
+    "test": "node --import ../../scripts/reatom-node-test.mjs --import tsx --test",
+    "typecheck": "tsc --noEmit"
+  }
+}

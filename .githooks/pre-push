@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+unset $(git rev-parse --local-env-vars)
+head=$(git rev-parse HEAD)
+
+develop_base() {
+  git merge-base HEAD refs/remotes/origin/develop 2>/dev/null && return
+  if [ "$1" != refs/heads/develop ] && [ "$(git symbolic-ref -q HEAD)" != refs/heads/develop ]; then
+    git merge-base HEAD refs/heads/develop 2>/dev/null || true
+  fi
+}
+
+bases=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref:$local_ref" in
+    refs/heads/*:\(delete\)) continue ;;
+    refs/heads/*:*) ;;
+    *) continue ;;
+  esac
+  if [ "$local_sha" != "$head" ]; then
+    echo "Pre-push проверяет текущий коммит. Переключитесь на $local_ref и повторите push." >&2
+    exit 1
+  fi
+
+  develop=$(develop_base "$remote_ref")
+  base=$(git merge-base HEAD "$remote_sha" 2>/dev/null || echo "$develop")
+  if [ -z "$base" ]; then
+    base=$(git hash-object -t tree --stdin </dev/null)
+  fi
+
+  case "$remote_ref" in
+    refs/heads/develop|refs/heads/main) history=$base ;;
+    *) history=${develop:-$base} ;;
+  esac
+  case " $bases " in
+    *" $base:$history "*) ;;
+    *) bases="$bases $base:$history" ;;
+  esac
+done
+
+[ -n "$bases" ] || exit 0
+if ! git diff --quiet HEAD -- || ! git diff --cached --quiet HEAD --; then
+  echo 'Есть незакоммиченные изменения. Сохраните их перед проверкой отправляемого коммита.' >&2
+  exit 1
+fi
+
+for pair in $bases; do
+  node scripts/check-changed.mjs --committed "${pair%:*}" "${pair#*:}"
+done
+
+full_ci=$(git config --type=bool --default=false --get atlasfactory.fullPrePush)
+if [ "$full_ci" = true ]; then
+  export S1_DATABASE_URL="${S1_DATABASE_URL:-postgres://tasker:tasker-local@127.0.0.1:55432/tasker}"
+  exec bash scripts/ci-checks.sh all
+fi

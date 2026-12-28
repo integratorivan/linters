@@ -1,0 +1,32 @@
+{
+  "name": "@atlasfactory/landing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1 --port 4330",
+    "build": "astro check && astro build",
+    "preview": "astro preview --host 127.0.0.1 --port 4330",
+    "typecheck": "astro check",
+    "test": "node --import ../../scripts/reatom-node-test.mjs --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.2.0",
+    "@astrojs/react": "5.0.7",
+    "@atlasfactory/demos": "*",
+    "@fontsource-variable/geist-mono": "5.3.0",
+    "@reatom/core": "1001.3.0",
+    "astro": "6.4.8",
+    "cookie": "1.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

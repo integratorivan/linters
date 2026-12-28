@@ -1,0 +1,46 @@
+{
+  "name": "@atlasfactory/linters",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Точный снимок контура качества, линтеров, кастомных AST-правил, хуков и инженерных практик AtlasFactory (Frontend, Backend, Practices).",
+  "scripts": {
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "test": "node --test scripts/architecture-lint.test.mjs scripts/reatom-lint.test.mjs scripts/stylelint.test.mjs scripts/http-contracts-lint.test.mjs scripts/migration-history.test.mjs scripts/quality-gates.test.mjs scripts/check-staged-format.test.mjs scripts/run-silent.test.mjs",
+    "lint": "npm run lint:astro && npm run lint:code && npm run lint:styles",
+    "lint:astro": "eslint --config scripts/lint/astro.config.mjs --no-error-on-unmatched-pattern \"**/*.astro\"",
+    "lint:code": "oxlint --type-aware --deny-warnings -f agent",
+    "lint:ox": "npm run lint:code --",
+    "lint:styles": "stylelint --allow-empty-input \"apps/**/*.css\" \"packages/**/*.css\"",
+    "format": "oxfmt --write",
+    "format:check": "oxfmt --check",
+    "fix": "oxlint --type-aware --fix && stylelint --allow-empty-input \"apps/**/*.css\" \"packages/**/*.css\" --fix && npm run format",
+    "check:files": "node scripts/check-changed.mjs --files",
+    "check:changed": "node scripts/check-changed.mjs",
+    "check:migrations": "node scripts/check-migrations.mjs",
+    "check": "node scripts/run-silent.mjs check",
+    "quality:complexity": "oxlint --disable-nested-config --config scripts/quality/complexity.json -f agent apps/api/src apps/web/src",
+    "quality:metrics": "node scripts/quality/metrics.mjs",
+    "quality:feedback": "node scripts/quality/metrics.mjs feedback",
+    "quality:report": "node scripts/quality/report.mjs"
+  },
+  "devDependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@reatom/eslint-plugin": "1000.0.0-alpha.2",
+    "@types/node": "^22.18.0",
+    "@typescript-eslint/parser": "8.73.0",
+    "astro-eslint-parser": "1.4.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-sonarjs": "4.2.3",
+    "fastify": "^5.12.0",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2007",
+    "stylelint": "^17.16.0",
+    "stylelint-config-recommended": "^18.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

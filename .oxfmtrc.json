@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "singleQuote": true,
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "sortImports": {
+    "groups": [
+      ["builtin", "external"],
+      "internal",
+      ["parent", "sibling", "index"],
+      "style",
+      "unknown"
+    ],
+    "internalPattern": ["@/", "@atlasfactory/"],
+    "newlinesBetween": false,
+    "sortSideEffects": false
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/.astro/**",
+    "**/.turbo/**",
+    ".idea/**",
+    ".omc/**",
+    ".claude/worktrees/**",
+    "output/**",
+    "docs/**",
+    "package-lock.json",
+    "packages/api-contracts/index.d.ts",
+    "apps/landing/public/googlee94e3e3084a92ac1.html"
+  ]
+}
