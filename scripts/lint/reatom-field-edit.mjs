@@ -1,6 +1,6 @@
 import { coreExport, localCallback } from './reatom-imports.mjs';
 
-const textFields = new Set(['input', 'textarea', 'ScrollTextarea', 'PickerSearchField']);
+const baseTextFields = ['input', 'textarea'];
 const choiceTypes = new Set(['checkbox', 'radio', 'range', 'file', 'color', 'hidden']);
 
 function attribute(element, name) {
@@ -10,7 +10,7 @@ function attribute(element, name) {
   );
 }
 
-function isTextField(element) {
+function isTextField(element, textFields) {
   if (element.name.type !== 'JSXIdentifier' || !textFields.has(element.name.name)) return false;
   if (!attribute(element, 'value')) return false;
 
@@ -49,14 +49,29 @@ function editsLate(sourceCode, handler) {
 
 export const fieldEditNow = {
   meta: {
+    schema: [
+      {
+        type: 'object',
+        properties: {
+          components: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
     messages: {
       late: 'Связывай ввод в контролируемое поле через editNow из lib/edit-now: после wrap поле обновится позже события, и курсор прыгнет в конец.',
     },
   },
   create(context) {
+    const extra = context.options?.[0]?.components ?? [];
+    const textFields = new Set([...baseTextFields, ...extra]);
+
     return {
       JSXOpeningElement(element) {
-        if (!isTextField(element)) return;
+        if (!isTextField(element, textFields)) return;
 
         const handler = attribute(element, 'onChange')?.value?.expression;
 

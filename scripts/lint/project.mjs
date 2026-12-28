@@ -1,17 +1,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { apiLayers } from './api-layers.mjs';
-import { auditInCommand } from './audit-in-command.mjs';
 import { noAwaitAssertion, noManualTransaction } from './backend-transactions.mjs';
-import { cursorEntrypoints } from './cursor-entrypoints.mjs';
 import { declaredDependency } from './dependencies.mjs';
 import { domainBoundary } from './domain-boundary.mjs';
-import { httpSuccessContract } from './http-success-contract.mjs';
 import { meaningfulTest } from './meaningful-test.mjs';
 import { publicEntrypoints } from './public-entrypoints.mjs';
-import { queryMutationAdapter } from './query-mutation-adapter.mjs';
 import { readableConditions } from './readable-conditions.mjs';
-import { trackedRead } from './reatom-tracked-read.mjs';
 import { separateDeclarations } from './separate-declarations.mjs';
 import { siblingKeys } from './sibling-keys.mjs';
 import { typeDeclarations } from './type-declarations.mjs';
@@ -79,14 +74,9 @@ export default {
   rules: {
     'api-boundary': apiBoundary,
     'api-layers': apiLayers,
-    'cursor-entrypoints': cursorEntrypoints,
-    'http-success-contract': httpSuccessContract,
-    'audit-in-command': auditInCommand,
     'no-manual-transaction': noManualTransaction,
     'no-await-assertion': noAwaitAssertion,
     'meaningful-test': meaningfulTest,
-    'no-query-mutation-adapter': queryMutationAdapter,
-    'reatom-tracked-read': trackedRead,
     'readable-conditions': readableConditions,
     'separate-declarations': separateDeclarations,
     'sibling-keys': siblingKeys,

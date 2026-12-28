@@ -4,11 +4,11 @@
 
 ## Навигация по разделам
 
-| Раздел                                     | Что внутри                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[Frontend](./frontend/README.md)**       | Oxlint (React, `jsx-a11y`, Reatom v1001, слои `web-layers`, публичные входы фич `public-entrypoints`, `separate-declarations`, `sibling-keys`, `api-boundary`), Stylelint (Tailwind v4 + запрет `transition: all`), ESLint для Astro, Oxfmt, React Doctor, эталонный `tsconfig`                         |
-| **[Backend](./backend/README.md)**         | Oxlint (type-aware TypeScript, пороги сложности, `domain-boundary`, `api-layers`, `no-manual-transaction`, `no-await-assertion`, `audit-in-command`, `http-success-contract`, `cursor-entrypoints`, `declared-dependency`), неизменность SQL-миграций, `meaningful-test`, Stryker, эталонный `tsconfig` |
-| **[Наши практики](./practices/README.md)** | Философия Harness Engineering, защита от закона Гудхарта, какие правила мы сознательно удалили, процесс `NIT_REVIEW.md`, агентские хуки (Claude Code / Codex), Git-хуки, тихий раннер `run-silent`, локальные метрики и полные документы (`AGENTS.md`, `NIT_REVIEW.md`, `docs/lint/*`)                  |
+| Раздел                                     | Что внутри                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[Frontend](./frontend/README.md)**       | Oxlint (React, `jsx-a11y`, Reatom v1001, слои `web-layers`, публичные входы фич `public-entrypoints`, `separate-declarations`, `sibling-keys`, `api-boundary`), Stylelint (Tailwind v4 + запрет `transition: all`), ESLint для Astro, Oxfmt, React Doctor, эталонный `tsconfig`                                         |
+| **[Backend](./backend/README.md)**         | Oxlint (type-aware TypeScript, пороги сложности, `domain-boundary`, `api-layers`, `no-manual-transaction`, `no-await-assertion`, `declared-dependency`), типовые контракты HTTP и транзакционного аудита (`typed-route.ts`, `commands.ts`), неизменность SQL-миграций, `meaningful-test`, Stryker, эталонный `tsconfig` |
+| **[Наши практики](./practices/README.md)** | Философия Harness Engineering, защита от закона Гудхарта, какие правила мы сознательно удалили, процесс `NIT_REVIEW.md`, агентские хуки (Claude Code / Codex), Git-хуки, тихий раннер `run-silent`, локальные метрики и полные документы (`AGENTS.md`, `NIT_REVIEW.md`, `docs/lint/*`)                                  |
 
 ---
 
@@ -26,9 +26,9 @@ npm test
 | Тест                                                                             | Что проверяет                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`scripts/architecture-lint.test.mjs`](./scripts/architecture-lint.test.mjs)     | Все архитектурные правила `atlas/*`, type-aware `switch-exhaustiveness-check`, пороги сложности (и в `.oxlintrc.json`, и в `complexity.json`), `readable-conditions`, `sibling-keys`, `meaningful-test` |
-| [`scripts/reatom-lint.test.mjs`](./scripts/reatom-lint.test.mjs)                 | Все правила `@reatom/*`, запрет React state/effect хуков и `nanostores`/`@tanstack/react-query`, `atlas/reatom-tracked-read`, `atlas/no-query-mutation-adapter`                                         |
+| [`scripts/reatom-lint.test.mjs`](./scripts/reatom-lint.test.mjs)                 | Все правила `@reatom/*`, конфигурируемый `@reatom/field-edit-now`, запрет React state/effect хуков и `nanostores`/`@tanstack/react-query`                                                               |
 | [`scripts/stylelint.test.mjs`](./scripts/stylelint.test.mjs)                     | Stylelint CLI: запрет `transition: all` / `transition-property: all` и разрешение конкретных свойств и CSS-переменных                                                                                   |
-| [`scripts/http-contracts-lint.test.mjs`](./scripts/http-contracts-lint.test.mjs) | Реальная компиляция TypeScript для строгих Fastify-контрактов (`LoginRoute`, `RegisterRoute`)                                                                                                           |
+| [`scripts/http-contracts-lint.test.mjs`](./scripts/http-contracts-lint.test.mjs) | Реальная компиляция TypeScript для `registerTypedRoute` (`LoginRoute`/`RegisterRoute`) и транзакционного аудита через `CommandContext` (`ReadStores<D>` / `AuditReader`)                                |
 | [`scripts/migration-history.test.mjs`](./scripts/migration-history.test.mjs)     | Реальный Git-репозиторий: запрет правки/удаления/переименования SQL-миграций, проверка непрерывности нумерации, выбор базового коммита                                                                  |
 | [`scripts/quality-gates.test.mjs`](./scripts/quality-gates.test.mjs)             | E2E-тест `check-changed.mjs`, агентского хука `oxlint-agent-hook.mjs`, `.githooks/pre-push` с настоящим bare remote, приватных локальных метрик и `quality:feedback`                                    |
 | [`scripts/check-staged-format.test.mjs`](./scripts/check-staged-format.test.mjs) | E2E-тест `pre-commit` проверки форматирования именно staged-версий файлов через `git checkout-index`                                                                                                    |
@@ -90,8 +90,8 @@ npm test
 
 ### 3. Стек-специфичные (берите, если используете тот же стек)
 
-- **Reatom v1001**: [`scripts/lint/reatom.mjs`](./scripts/lint/reatom.mjs), `reatom-async.mjs`, `reatom-field-edit.mjs`, `reatom-react-hooks.mjs`, `reatom-reset.mjs`, `reatom-tracked-read.mjs`, `query-mutation-adapter.mjs` + блок `no-restricted-imports`/`no-restricted-properties` в [`.oxlintrc.json`](./.oxlintrc.json).
-- **PostgreSQL + Fastify**: `atlas/no-manual-transaction`, `atlas/audit-in-command`, `atlas/http-success-contract`, `atlas/cursor-entrypoints`.
+- **Reatom v1001**: [`scripts/lint/reatom.mjs`](./scripts/lint/reatom.mjs), `reatom-async.mjs`, `reatom-field-edit.mjs` (с опцией `components`), `reatom-react-hooks.mjs`, `reatom-reset.mjs` + блок `no-restricted-imports`/`no-restricted-properties` в [`.oxlintrc.json`](./.oxlintrc.json).
+- **PostgreSQL + Fastify**: `atlas/no-manual-transaction` + типовые контракты `apps/api/src/typed-route.ts` и `apps/api/src/commands.ts` (`ReadStores<D>` / `AuditReader`).
 - **Astro**: [`scripts/lint/astro.config.mjs`](./scripts/lint/astro.config.mjs).
 
 ---

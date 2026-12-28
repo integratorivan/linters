@@ -19,6 +19,12 @@
 
 Исторические срезы на `5adb1ff3` доступны в [аудите качества](https://gitlab.com/akwigliz/atlasfactory/-/blob/5adb1ff35b256bc033cf98038274aa235b95806d/docs/lint/code-quality-audit.md) и [разборе 46 мест с Map](https://gitlab.com/akwigliz/atlasfactory/-/blob/5adb1ff35b256bc033cf98038274aa235b95806d/docs/lint/map-review.md). Действующие проверки описаны в [руководстве](docs/lint/lint-feedback.md).
 
+### 2026-12-28 · Точечные AST-правила под 2–4 файла и исторические заплатки
+
+Пять кастомных AST-правил (~520 строк кода правил и ~500 строк тестов) работали только на 2–4 захардкоженных файла/символа (`atlas/http-success-contract`, `atlas/audit-in-command`, `atlas/cursor-entrypoints`, `atlas/reatom-tracked-read`, `atlas/no-query-mutation-adapter`), а `@reatom/field-edit-now` зашивал в код правила имена проектных компонентов (`ScrollTextarea`, `PickerSearchField`).
+
+**Решение.** Удалили 5 точечных AST-правил и перенесли критичные инварианты в типы TypeScript: [registerTypedRoute](apps/api/src/typed-route.ts) связывает HTTP-статус и тело ответа на уровне компилятора для любого маршрута, а [ReadStores](apps/api/src/commands.ts) + [AuditReader](apps/api/src/ports/audit.ts) скрывают `audit.record()` вне `CommandContext.run()` / `commandOperation()` по всему бэкенду (проверки в [type-contracts.test.ts](apps/api/src/type-contracts.test.ts)). Проектные компоненты для [@reatom/field-edit-now](scripts/lint/reatom-field-edit.mjs) вынесли в опции правила в [.oxlintrc.json](.oxlintrc.json).
+
 ### 2026-12-13 · Длинный список параметров после разбиения компонента
 
 В промежуточной версии `packages/demos/src/kit/stage.tsx` функция Stage передавала в StageSurface 25 параметров с учётом children, включая весь объект props. В `packages/demos/src/kit/phone.tsx` Phone передавал 19 атрибутов в PhoneVisual. После разделения оба компонента укладывались в лимит сложности 20, но внутренние данные пришлось перечислять трижды.

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { lintSources } from './fixtures/oxlint.mjs';
+import { createLintSuite } from './lint/oxlint-test-fixture.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const fixture = mkdtempSync(path.join(tmpdir(), 'atlas-architecture-'));
@@ -45,83 +45,92 @@ writeFileSync(
 );
 after(() => rmSync(fixture, { recursive: true, force: true }));
 
-function diagnostics(file, source, args = []) {
-  return lintSources(fixture, file, [source], args)[0].map((item) => item.code);
+const exactPathPattern =
+  /^apps\/api\/src\/(?:(?:audit|notifications)\/store\.ts|(?:company|roles)\/(?:routes|operations)\.ts|db\/(?:transaction|listener)\.ts|migrations\/runner\.ts|app-commands\.ts)$/u;
+
+const suite = createLintSuite(fixture);
+
+function queue(file, source, args = []) {
+  return suite.enqueue(file, source, { args, exactPath: exactPathPattern.test(file) });
 }
 
-function expectRules(file, rule, cases) {
-  const results = lintSources(
-    fixture,
+function queueCodes(file, source, args = []) {
+  const read = queue(file, source, args);
+  return () => read().map((item) => item.code);
+}
+
+function queueRule(file, rule, cases) {
+  return cases.map(([source, count]) => ({
     file,
-    cases.map(([source]) => source),
-  );
-  for (const [i, findings] of results.entries()) {
-    const [source, count] = cases[i];
+    rule,
+    source,
+    count,
+    read: queue(file, source),
+  }));
+}
+
+function assertQueuedRules(checks) {
+  for (const { file, rule, source, count, read } of checks) {
     assert.equal(
-      findings.filter((item) => item.code === `atlas(${rule})`).length,
+      read().filter((item) => item.code === `atlas(${rule})`).length,
       count,
       `${file}: ${source}`,
     );
   }
 }
 
-function expectRule(file, source, rule, count) {
-  expectRules(file, rule, [[source, count]]);
-}
-
-void test('all UI locations reject transport references, imports and aliases', () => {
-  for (const file of [
+const uiTransportChecks = [
+  ...[
     'components/probe.tsx',
     'feedback/probe.tsx',
     'pages/probe/probe.tsx',
     'components/probe.ts',
-  ]) {
+  ].flatMap((file) => {
     const target = `apps/web/src/${file}`;
+    return [
+      ...queueRule(
+        target,
+        'web-layers',
+        [
+          "void fetch('/api');",
+          'const request = globalThis.fetch; void request;',
+          'const { fetch: request } = window; void request;',
+          'new XMLHttpRequest();',
+          "new WebSocket('ws://example.test');",
+          "import { request } from '@/src/api/client'; void request;",
+          "export * from '@/src/api/client';",
+          'void import(`@/src/api/client`);',
+          "const client = require('@/src/api/client'); void client;",
+          "import client = require('@/src/api/client'); void client;",
+          "import client from 'axios'; void client;",
+        ].map((source) => [source, 1]),
+      ),
+      ...queueRule(
+        target,
+        'web-layers',
+        [
+          'export function read(fetch, window) { fetch(); window.fetch(); }',
+          'const model = { fetch() {} }; model.fetch();',
+          "import type { Request } from '@/src/api/client'; export type Input = Request;",
+          'export function accept(socket: WebSocket) { return socket; }',
+        ].map((source) => [source, 0]),
+      ),
+    ];
+  }),
+  ...queueRule('apps/web/src/pages/probe/probe.model.ts', 'web-layers', [
+    ["import { request } from '@/src/api/client'; void request;", 0],
+  ]),
+  ...queueRule('apps/web/src/api/probe.ts', 'web-layers', [["void fetch('/api');", 0]]),
+];
 
-    expectRules(
-      target,
-      'web-layers',
-      [
-        "void fetch('/api');",
-        'const request = globalThis.fetch; void request;',
-        'const { fetch: request } = window; void request;',
-        'new XMLHttpRequest();',
-        "new WebSocket('ws://example.test');",
-        "import { request } from '@/src/api/client'; void request;",
-        "export * from '@/src/api/client';",
-        'void import(`@/src/api/client`);',
-        "const client = require('@/src/api/client'); void client;",
-        "import client = require('@/src/api/client'); void client;",
-        "import client from 'axios'; void client;",
-      ].map((source) => [source, 1]),
-    );
-
-    expectRules(
-      target,
-      'web-layers',
-      [
-        'export function read(fetch, window) { fetch(); window.fetch(); }',
-        'const model = { fetch() {} }; model.fetch();',
-        "import type { Request } from '@/src/api/client'; export type Input = Request;",
-        'export function accept(socket: WebSocket) { return socket; }',
-      ].map((source) => [source, 0]),
-    );
-  }
-
-  expectRule(
-    'apps/web/src/pages/probe/probe.model.ts',
-    "import { request } from '@/src/api/client'; void request;",
-    'web-layers',
-    0,
-  );
-  expectRule('apps/web/src/api/probe.ts', "void fetch('/api');", 'web-layers', 0);
+void test('all UI locations reject transport references, imports and aliases', () => {
+  assertQueuedRules(uiTransportChecks);
 });
 
-void test('both domains reject framework, infrastructure and ambient side effects', () => {
-  for (const app of ['api', 'web']) {
-    const file = `apps/${app}/src/domain/probe.ts`;
-
-    expectRules(
+const domainChecks = ['api', 'web'].flatMap((app) => {
+  const file = `apps/${app}/src/domain/probe.ts`;
+  return [
+    ...queueRule(
       file,
       'domain-boundary',
       [
@@ -138,9 +147,8 @@ void test('both domains reject framework, infrastructure and ambient side effect
         'void document.title;',
         'void process.env;',
       ].map((source) => [source, 1]),
-    );
-
-    expectRules(
+    ),
+    ...queueRule(
       file,
       'domain-boundary',
       [
@@ -151,28 +159,30 @@ void test('both domains reject framework, infrastructure and ambient side effect
         'export function request(fetch) { return fetch(); }',
         "export const example = { fetch: 'text', localStorage: 'text' };",
       ].map((source) => [source, 0]),
-    );
-  }
+    ),
+  ];
 });
+
+void test('both domains reject framework, infrastructure and ambient side effects', () => {
+  assertQueuedRules(domainChecks);
+});
+
+const domainTestChecks = ['api', 'web'].flatMap((app) =>
+  ['ts', 'mts', 'js', 'mjs'].flatMap((extension) =>
+    queueRule(`apps/${app}/src/domain/probe.test.${extension}`, 'domain-boundary', [
+      ["import assert from 'node:assert/strict'; assert.ok(true);", 0],
+      ["import { readFileSync } from 'node:fs'; void readFileSync;", 1],
+    ]),
+  ),
+);
 
 void test('domain tests support TypeScript and native ESM Node test imports', () => {
-  for (const app of ['api', 'web']) {
-    for (const extension of ['ts', 'mts', 'js', 'mjs']) {
-      const file = `apps/${app}/src/domain/probe.test.${extension}`;
-
-      expectRules(file, 'domain-boundary', [
-        ["import assert from 'node:assert/strict'; assert.ok(true);", 0],
-        ["import { readFileSync } from 'node:fs'; void readFileSync;", 1],
-      ]);
-    }
-  }
+  assertQueuedRules(domainTestChecks);
 });
 
-void test('public entry points cover static, dynamic, type-only and normalized imports', () => {
-  const file = 'apps/web/src/pages/probe/probe.ts';
-
-  expectRules(
-    file,
+const publicEntrypointChecks = [
+  ...queueRule(
+    'apps/web/src/pages/probe/probe.ts',
     'public-entrypoints',
     [
       "import '@/src/workspace-team/directory-entry';",
@@ -186,10 +196,9 @@ void test('public entry points cover static, dynamic, type-only and normalized i
       "import '../../workspace-team/../workspace-team/directory-entry';",
       "import '../future-feature/internal';",
     ].map((source) => [source, 1]),
-  );
-
-  expectRules(
-    file,
+  ),
+  ...queueRule(
+    'apps/web/src/pages/probe/probe.ts',
     'public-entrypoints',
     [
       "import '../../workspace-team';",
@@ -200,14 +209,14 @@ void test('public entry points cover static, dynamic, type-only and normalized i
       "import '../../components/ui/button';",
       "export function load(require) { return require('../../workspace-team/directory-entry'); }",
     ].map((source) => [source, 0]),
-  );
+  ),
+  ...queueRule('apps/web/src/workspace-team/probe.ts', 'public-entrypoints', [
+    ["import './directory-entry';", 0],
+  ]),
+];
 
-  expectRule(
-    'apps/web/src/workspace-team/probe.ts',
-    "import './directory-entry';",
-    'public-entrypoints',
-    0,
-  );
+void test('public entry points cover static, dynamic, type-only and normalized imports', () => {
+  assertQueuedRules(publicEntrypointChecks);
 });
 
 void test('declared feature entry points resolve to actual source modules', () => {
@@ -234,592 +243,287 @@ void test('declared feature entry points resolve to actual source modules', () =
   }
 });
 
+const switchMissingSource =
+  "export function label(state: 'idle' | 'loading') { switch (state) { case 'idle': return 'Ready'; default: return 'Busy'; } }";
+const switchCompleteSource = switchMissingSource.replace('default:', "case 'loading': default:");
+const switchMissingCheck = queueCodes('apps/web/src/lib/probe.ts', switchMissingSource, [
+  '--type-aware',
+]);
+const switchCompleteCheck = queueCodes('apps/web/src/lib/probe.ts', switchCompleteSource, [
+  '--type-aware',
+]);
+
 void test('switch default does not hide a missing union variant', () => {
-  const file = 'apps/web/src/lib/probe.ts';
-  const missing =
-    "export function label(state: 'idle' | 'loading') { switch (state) { case 'idle': return 'Ready'; default: return 'Busy'; } }";
-  const complete = missing.replace('default:', "case 'loading': default:");
   const code = 'typescript(switch-exhaustiveness-check)';
 
-  assert.ok(diagnostics(file, missing, ['--type-aware']).includes(code));
-  assert.ok(!diagnostics(file, complete, ['--type-aware']).includes(code));
+  assert.ok(switchMissingCheck().includes(code));
+  assert.ok(!switchCompleteCheck().includes(code));
 });
 
+const complexityBranches = (count) =>
+  `export function read(value) { ${Array.from({ length: count }, (_, i) => `if (value === ${i}) return ${i};`).join(' ')} return -1; }`;
+const complexityNested = (count) =>
+  `export function deep(value) { ${'if (value) {'.repeat(count)} return 1; ${'}'.repeat(count)} return 0; }`;
+const complexityConfigs = [
+  [],
+  ['--disable-nested-config', '-c', 'scripts/quality/complexity.json'],
+];
+const complexityChecks = ['api', 'web'].flatMap((app) => {
+  const file = `apps/${app}/src/lib/probe.ts`;
+  return complexityConfigs.flatMap((args) => {
+    const probes = [
+      [complexityNested(4), 'eslint(max-depth)', false],
+      [complexityNested(5), 'eslint(max-depth)', true],
+      [complexityBranches(15), 'sonarjs(cognitive-complexity)', false],
+      [complexityBranches(16), 'sonarjs(cognitive-complexity)', true],
+      [complexityBranches(19), 'eslint(complexity)', false],
+      [complexityBranches(20), 'eslint(complexity)', true],
+    ].map(([source, rule, rejected]) => ({
+      app,
+      rule,
+      rejected,
+      read: queue(file, source, args),
+    }));
+    const cases = Array.from({ length: 25 }, (_, i) => `case ${i}: return ${i};`).join(' ');
+    const switchSource = `export function label(value) { switch (value) { ${cases} default: return -1; } }`;
+    return [
+      ...probes,
+      {
+        app,
+        rule: 'eslint(complexity)',
+        rejected: false,
+        read: queue(file, switchSource, args),
+      },
+    ];
+  });
+});
+const complexSnippet = `${complexityNested(5)}\n\n${complexityBranches(20)}`;
+const nonComplexChecks = [
+  'scripts/probe.mjs',
+  'scripts/probe.test.mjs',
+  'apps/web/test/probe.test.ts',
+  'packages/demos/src/probe.tsx',
+  'apps/landing/src/probe.ts',
+].map((file) => [file, queueCodes(file, complexSnippet)]);
+
 void test('mandatory complexity limits apply to API/web and standalone config without spreading globally', () => {
-  const checks = [[], ['--disable-nested-config', '-c', 'scripts/quality/complexity.json']];
-
-  const branches = (count) =>
-    `export function read(value) { ${Array.from({ length: count }, (_, i) => `if (value === ${i}) return ${i};`).join(' ')} return -1; }`;
-
-  const nested = (count) =>
-    `export function deep(value) { ${'if (value) {'.repeat(count)} return 1; ${'}'.repeat(count)} return 0; }`;
-
-  for (const app of ['api', 'web']) {
-    const file = `apps/${app}/src/lib/probe.ts`;
-
-    for (const args of checks) {
-      const probes = [
-        [nested(4), 'eslint(max-depth)', false],
-        [nested(5), 'eslint(max-depth)', true],
-        [branches(15), 'sonarjs(cognitive-complexity)', false],
-        [branches(16), 'sonarjs(cognitive-complexity)', true],
-        [branches(19), 'eslint(complexity)', false],
-        [branches(20), 'eslint(complexity)', true],
-      ];
-      const results = lintSources(
-        fixture,
-        file,
-        probes.map(([source]) => source),
-        args,
-      );
-      for (const [i, findings] of results.entries()) {
-        const [, rule, rejected] = probes[i];
-        assert.equal(
-          findings.some((item) => item.code === rule),
-          rejected,
-          `${app}: ${rule}`,
-        );
-      }
-
-      const cases = Array.from({ length: 25 }, (_, i) => `case ${i}: return ${i};`).join(' ');
-      const source = `export function label(value) { switch (value) { ${cases} default: return -1; } }`;
-
-      assert.ok(!diagnostics(file, source, args).includes('eslint(complexity)'));
-    }
+  for (const { app, rule, rejected, read } of complexityChecks) {
+    assert.equal(
+      read().some((item) => item.code === rule),
+      rejected,
+      `${app}: ${rule}`,
+    );
   }
 
-  const complex = `${nested(5)}\n\n${branches(20)}`;
-
-  for (const file of [
-    'scripts/probe.mjs',
-    'scripts/probe.test.mjs',
-    'apps/web/test/probe.test.ts',
-    'packages/demos/src/probe.tsx',
-    'apps/landing/src/probe.ts',
-  ]) {
-    const codes = diagnostics(file, complex);
+  for (const entry of nonComplexChecks) {
+    const file = String(entry[0]);
+    const codes = entry[1]();
 
     for (const rule of ['eslint(max-depth)', 'sonarjs(cognitive-complexity)', 'eslint(complexity)'])
       assert.ok(!codes.includes(rule), `${file}: ${rule}`);
   }
 });
 
-void test('PostgreSQL transactions belong to DB owners and aliases remain PostgreSQL', () => {
-  const source =
-    "import type { Pool as Database } from 'pg'; export async function run(pool: Database) { const client = await pool.connect(); await client.query('BEGIN'); await client.query(`COMMIT`); await client.query({ text: 'ROLLBACK' }); }";
+const txSource =
+  "import type { Pool as Database } from 'pg'; export async function run(pool: Database) { const client = await pool.connect(); await client.query('BEGIN'); await client.query(`COMMIT`); await client.query({ text: 'ROLLBACK' }); }";
+const txChecks = [
+  ...queueRule('apps/api/src/company/store.ts', 'no-manual-transaction', [
+    [txSource, 4],
+    [
+      "import type { Pool } from 'pg'; export async function save(pool: Pool) { await pool.query('SAVEPOINT write'); await pool.query('RELEASE SAVEPOINT write'); }",
+      2,
+    ],
+    [
+      "import { inTransaction } from '../db/transaction.js'; export const run = (pool) => inTransaction(pool, (client) => client.query('select 1'));",
+      0,
+    ],
+    [
+      "import { inTransaction } from '../db/transaction.js'; export const run = (pool) => inTransaction(pool, (client) => client.query('ROLLBACK'));",
+      1,
+    ],
+  ]),
+  ...queueRule('apps/api/src/db/transaction.ts', 'no-manual-transaction', [[txSource, 0]]),
+  ...queueRule('apps/api/src/db/listener.ts', 'no-manual-transaction', [[txSource, 0]]),
+  ...queueRule('apps/api/src/migrations/runner.ts', 'no-manual-transaction', [[txSource, 0]]),
+  ...queueRule('apps/api/src/mcp/routes.ts', 'no-manual-transaction', [
+    ['export function run(server, transport) { return server.connect(transport); }', 0],
+  ]),
+];
 
-  expectRule('apps/api/src/company/store.ts', source, 'no-manual-transaction', 4);
-  expectRule(
-    'apps/api/src/company/store.ts',
-    "import type { Pool } from 'pg'; export async function save(pool: Pool) { await pool.query('SAVEPOINT write'); await pool.query('RELEASE SAVEPOINT write'); }",
-    'no-manual-transaction',
-    2,
-  );
-  expectRule('apps/api/src/db/transaction.ts', source, 'no-manual-transaction', 0);
-  expectRule('apps/api/src/db/listener.ts', source, 'no-manual-transaction', 0);
-  expectRule('apps/api/src/migrations/runner.ts', source, 'no-manual-transaction', 0);
-  expectRule(
-    'apps/api/src/company/store.ts',
-    "import { inTransaction } from '../db/transaction.js'; export const run = (pool) => inTransaction(pool, (client) => client.query('select 1'));",
-    'no-manual-transaction',
-    0,
-  );
-  expectRule(
-    'apps/api/src/company/store.ts',
-    "import { inTransaction } from '../db/transaction.js'; export const run = (pool) => inTransaction(pool, (client) => client.query('ROLLBACK'));",
-    'no-manual-transaction',
-    1,
-  );
-  expectRule(
-    'apps/api/src/mcp/routes.ts',
-    'export function run(server, transport) { return server.connect(transport); }',
-    'no-manual-transaction',
-    0,
-  );
+void test('PostgreSQL transactions belong to DB owners and aliases remain PostgreSQL', () => {
+  assertQueuedRules(txChecks);
 });
+
+const awaitAssertionChecks = queueRule('apps/api/src/board/read.ts', 'no-await-assertion', [
+  ['export async function read(repo) { return (await repo.read())!; }', 1],
+  [
+    'export async function read(repo) { const value = await repo.read(); if (!value) return null; return value; }',
+    0,
+  ],
+]);
 
 void test('nullable await must be narrowed explicitly', () => {
-  expectRule(
-    'apps/api/src/board/read.ts',
-    'export async function read(repo) { return (await repo.read())!; }',
-    'no-await-assertion',
-    1,
-  );
-  expectRule(
-    'apps/api/src/board/read.ts',
-    'export async function read(repo) { const value = await repo.read(); if (!value) return null; return value; }',
-    'no-await-assertion',
-    0,
-  );
+  assertQueuedRules(awaitAssertionChecks);
 });
+
+const apiLayerChecks = [
+  ...queueRule('apps/api/src/work-analytics/routes.ts', 'api-layers', [
+    ["import { Error } from './store.js'; void Error;", 1],
+    ["export * from './store.js';", 1],
+    ["void import('./store.js');", 1],
+    ["const store = require('./store.js'); void store;", 1],
+    ["import type { Store } from './store.js'; export type Port = Store;", 0],
+  ]),
+  ...queueRule('apps/api/src/ports/time.ts', 'api-layers', [
+    [
+      "import type { CategoriesRepo } from '../time/categories-repo.js'; export type Port = CategoriesRepo;",
+      1,
+    ],
+    [
+      "import type { CategoriesRepo } from '../time/categories-port.js'; export type Port = CategoriesRepo;",
+      0,
+    ],
+  ]),
+  ...queueRule('apps/api/src/app-commands.ts', 'api-layers', [
+    ["import { createStore } from './time/store.js'; void createStore;", 0],
+  ]),
+];
 
 void test('API imports enforce HTTP and port directions across import syntaxes', () => {
-  for (const source of [
-    "import { Error } from './store.js'; void Error;",
-    "export * from './store.js';",
-    "void import('./store.js');",
-    "const store = require('./store.js'); void store;",
-  ]) {
-    expectRule('apps/api/src/work-analytics/routes.ts', source, 'api-layers', 1);
-  }
-
-  expectRule(
-    'apps/api/src/work-analytics/routes.ts',
-    "import type { Store } from './store.js'; export type Port = Store;",
-    'api-layers',
-    0,
-  );
-  expectRule(
-    'apps/api/src/ports/time.ts',
-    "import type { CategoriesRepo } from '../time/categories-repo.js'; export type Port = CategoriesRepo;",
-    'api-layers',
-    1,
-  );
-  expectRule(
-    'apps/api/src/ports/time.ts',
-    "import type { CategoriesRepo } from '../time/categories-port.js'; export type Port = CategoriesRepo;",
-    'api-layers',
-    0,
-  );
-  expectRule(
-    'apps/api/src/app-commands.ts',
-    "import { createStore } from './time/store.js'; void createStore;",
-    'api-layers',
-    0,
-  );
+  assertQueuedRules(apiLayerChecks);
 });
 
-void test('audit writes use the command callback parameter and reject captured stores', () => {
-  const file = 'apps/api/src/company/operations.ts';
+const aliasBoundaryChecks = [
+  ...queueRule('apps/api/src/work-analytics/routes.ts', 'api-layers', [
+    ["import pg from 'pg'; void pg;", 1],
+    ["export * from './store';", 1],
+  ]),
+  ...queueRule('apps/api/src/company/store.ts', 'no-manual-transaction', [
+    ["import pg from 'pg'; const pool = new pg.Pool(); void pool.connect();", 1],
+  ]),
+];
 
-  expectRule(
-    file,
-    "import { commandOperation } from '../commands.js'; export const save = commandOperation(async ({ audit }) => { await audit.record({}); });",
-    'audit-in-command',
-    0,
-  );
-  expectRule(
-    file,
-    "import type { CommandContext } from '../commands.js'; export const save = (context: CommandContext<unknown>) => context.run(async (stores) => { await stores.audit.record({}); });",
-    'audit-in-command',
-    0,
-  );
-  expectRule(
-    file,
-    "import type { AuditLog } from '../ports/audit.js'; export const save = (context, audit: AuditLog) => context.run(async (stores) => { await audit.record(stores); });",
-    'audit-in-command',
-    2,
-  );
-  expectRule(
-    'apps/api/src/company/routes.ts',
-    "import type { AuditLog } from '../ports/audit.js'; export function register(app, audit: AuditLog) { void app; }",
-    'audit-in-command',
-    1,
-  );
-  expectRule(
-    file,
-    'export const read = (audit, logger) => { logger.record({}); return audit.list(); };',
-    'audit-in-command',
-    0,
-  );
+void test('backend boundaries follow aliases across api-layers and manual transactions', () => {
+  assertQueuedRules(aliasBoundaryChecks);
 });
 
-void test('login/register require method-specific imported reply contracts', () => {
-  const file = 'apps/api/src/auth-routes.ts';
-
-  expectRule(
-    file,
-    "export function register(app) { app.post('/api/login', async (_request, reply) => reply.code(200).send({})); }",
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    "type LoginRoute = {}; export function register(app) { app.post<LoginRoute>('/api/login', async (_request, reply) => reply.code(200).send({})); }",
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    "import type { LoginRoute as Login } from './accounts/http-contracts.js'; export function register(app) { app.post<Login>('/api/login', async (_request, reply) => reply.code(200).send({})); }",
-    'http-success-contract',
-    0,
-  );
-  expectRule(
-    file,
-    "import type { LoginRoute } from './accounts/http-contracts.js'; export function register(app) { app.get<LoginRoute>('/api/login', async (_request, reply) => reply.code(200).send({})); }",
-    'http-success-contract',
-    1,
-  );
-});
-
-void test('declared cursor lists call shared encoding, decoding and SQL pair boundaries', () => {
-  const file = 'apps/api/src/audit/store.ts';
-
-  expectRule(file, 'export const cursor = (row) => row.at.toISOString();', 'cursor-entrypoints', 3);
-  expectRule(
-    file,
-    "import { encodePageCursor as encode, decodePageCursor as decode } from '../domain/page-cursor.js'; import { pageCursorPredicate as predicate } from '../db/page-cursor.js'; export const page = (row, value) => ({ cursor: encode(row), where: predicate(decode(value)) });",
-    'cursor-entrypoints',
-    0,
-  );
-  expectRule(
-    file,
-    "import { encodePageCursor, decodePageCursor } from '../domain/page-cursor.js'; import { pageCursorPredicate } from '../db/page-cursor.js'; void [encodePageCursor, decodePageCursor, pageCursorPredicate];",
-    'cursor-entrypoints',
-    3,
-  );
-});
-
-void test('backend boundaries follow aliases and reject counterfeit command helpers', () => {
-  expectRule(
-    'apps/api/src/work-analytics/routes.ts',
-    "import pg from 'pg'; void pg;",
-    'api-layers',
-    1,
-  );
-  expectRule('apps/api/src/work-analytics/routes.ts', "export * from './store';", 'api-layers', 1);
-  expectRule(
-    'apps/api/src/company/store.ts',
-    "import pg from 'pg'; const pool = new pg.Pool(); void pool.connect();",
-    'no-manual-transaction',
-    1,
-  );
-  expectRule(
-    'apps/api/src/company/operations.ts',
-    "import { commandOperation } from '../commands.js'; export const save = commandOperation(async ({ audit: journal }) => { await journal.record({}); });",
-    'audit-in-command',
-    0,
-  );
-  expectRule(
-    'apps/api/src/company/operations.ts',
-    "import { commandOperation } from '../fake.js'; export const save = commandOperation(async ({ audit: journal }) => { await journal.record({}); });",
-    'audit-in-command',
-    1,
-  );
-  expectRule(
-    'apps/api/src/company/operations.ts',
-    'export const save = (context) => context.run(async ({ audit: journal }) => { await journal.record({}); });',
-    'audit-in-command',
-    1,
-  );
-  expectRule(
-    'apps/api/src/company/operations.ts',
-    "import type { AuditLog as Journal } from '../ports/audit.js'; export const save = (journal: Journal) => journal.record({});",
-    'audit-in-command',
-    2,
-  );
-  expectRule(
-    'apps/api/src/auth-routes.ts',
-    "export const register = (app) => app.route({ method: 'POST', url: '/api/login', handler: async () => null });",
-    'http-success-contract',
-    1,
-  );
-});
-
-void test('audit aliases retain command ownership without classifying unrelated logging', () => {
-  const file = 'apps/api/src/company/operations.ts';
-
-  expectRule(
-    file,
-    "import { commandOperation } from '../commands.js'; export const save = commandOperation(async (stores) => { const writer = stores.audit; await writer.record({}); });",
-    'audit-in-command',
-    0,
-  );
-  expectRule(
-    file,
-    "import { commandOperation } from '../commands.js'; export const save = (external) => commandOperation(async (stores) => { const writer = external.audit; await writer.record(stores); });",
-    'audit-in-command',
-    1,
-  );
-  expectRule(
-    file,
-    "import { commandOperation } from '../commands.js'; export const save = commandOperation(async (stores) => { const { audit: writer } = stores; await writer.record({}); });",
-    'audit-in-command',
-    0,
-  );
-  expectRule(
-    file,
-    'export const log = (audit) => audit.record("plain logging");',
-    'audit-in-command',
-    0,
-  );
-});
-
-void test('HTTP handlers bind each explicit and implicit response to a status', () => {
-  const file = 'apps/api/src/auth-routes.ts';
-
-  const registration = (body) =>
-    "import type { LoginRoute } from './accounts/http-contracts.js'; export const register = (app) => app.post<LoginRoute>('/api/login', async (_request, reply) => " +
-    body +
-    ');';
-
-  for (const body of [
-    '({ error: "wrong success" })',
-    'reply.send({ error: "wrong success" })',
-    '{ return { error: "wrong success" }; }',
-    '{ return reply.send({ error: "wrong success" }); }',
-    '{ return; }',
-    '{ reply.send({ error: "wrong success" }); }',
-  ])
-    expectRule(file, registration(body), 'http-success-contract', 1);
-
-  for (const body of [
-    'reply.code(200).send({})',
-    '{ return reply.code(200).send({}); }',
-    '{ if (true) return reply.code(500).send({ error: "failed" }); return reply.code(200).send({}); }',
-  ])
-    expectRule(file, registration(body), 'http-success-contract', 0);
-});
-
-void test('HTTP status checks resolve named handlers before and after registration', () => {
-  const file = 'apps/api/src/auth-routes.ts';
-  const prelude =
-    "import type { LoginRoute } from './accounts/http-contracts.js'; import type { FastifyReply, FastifyRequest } from 'fastify';";
-  const registration = "app.post<LoginRoute>('/api/login', handler);";
-  const declarations = [
-    'async function handler(request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) { BODY }',
-    'const handler = async (request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) => { BODY };',
-    'const handler = async (request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) => EXPRESSION;',
-  ];
-
-  const cases = [];
-  for (const declaration of declarations) {
-    for (const [expression, count] of [
-      ['({ error: "wrong success" })', 1],
-      ['reply.send({})', 1],
-      ['reply.code(200).send({})', 0],
-      ['sender.send({})', 1],
-    ]) {
-      const source = declaration
-        .replace('BODY', `return ${expression};`)
-        .replace('EXPRESSION', expression);
-
-      cases.push([prelude + source + registration, count]);
-      cases.push([prelude + registration + source, count]);
-    }
-  }
-
-  expectRules(file, 'http-success-contract', cases);
-  expectRule(
-    file,
-    prelude + 'import { handler } from "./external.js";' + registration,
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude + 'const handler = createHandler();' + registration,
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude +
-      'const work = async (request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) => reply.send({}); const handler = work;' +
-      registration,
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude +
-      'async function handler(request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) { sender.send({}); sender.code(200).send({}); return reply.code(200).send({}); }' +
-      registration,
-    'http-success-contract',
-    0,
-  );
-  expectRule(
-    file,
-    prelude +
-      'async function handler(request: FastifyRequest<LoginRoute>, reply: FastifyReply<LoginRoute>) { reply.send({}); return reply.code(200).send({}); }' +
-      registration,
-    'http-success-contract',
-    1,
-  );
-});
-
-void test('HTTP handlers with unavailable bodies report a diagnostic without inspecting another function', () => {
-  const file = 'apps/api/src/auth-routes.ts';
-  const prelude = "import type { LoginRoute } from './accounts/http-contracts.js';";
-
-  expectRule(
-    file,
-    prelude +
-      "export function register(app, handler) { app.post<LoginRoute>('/api/login', handler); }",
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude +
-      "declare function handler(request, reply): unknown; app.post<LoginRoute>('/api/login', handler);",
-    'http-success-contract',
-    1,
-  );
-});
-
-void test('HTTP reply annotations preserve the registered contract instead of widening send', () => {
-  const file = 'apps/api/src/auth-routes.ts';
-  const prelude =
-    "import type { FastifyInstance, FastifyReply as Reply, FastifyRequest } from 'fastify'; import type { LoginRoute as Login, RegisterRoute } from './accounts/http-contracts.js'; declare const app: FastifyInstance; declare const session: Login['Reply'][200];";
-
-  for (const [annotation, count] of [
-    ['Reply', 1],
-    ['Reply<Login>', 0],
-    ['Reply<RegisterRoute>', 1],
-  ]) {
-    const handler = `async (_request: FastifyRequest<Login>, reply: ${annotation}) => reply.code(200).send(session)`;
-
-    expectRule(
-      file,
-      prelude + `app.post<Login>('/api/login', ${handler});`,
-      'http-success-contract',
-      count,
-    );
-    expectRule(
-      file,
-      prelude + `const handler = ${handler}; app.post<Login>('/api/login', handler);`,
-      'http-success-contract',
-      count,
-    );
-  }
-
-  expectRule(
-    file,
-    prelude +
-      "app.post<Login>('/api/login', async (_request, reply: Reply) => reply.code(200).send(null));",
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude +
-      "app.post<RegisterRoute>('/api/login', async (_request, reply: Reply<RegisterRoute>) => reply.code(201).send(session));",
-    'http-success-contract',
-    1,
-  );
-  expectRule(
-    file,
-    prelude +
-      "app.post<RegisterRoute>('/api/register', async (_request, reply: Reply<RegisterRoute>) => reply.code(201).send(session));",
-    'http-success-contract',
-    0,
-  );
-  expectRule(
-    file,
-    prelude +
-      "import type { FastifyReply } from './fake.js'; app.post<Login>('/api/login', async (_request, reply: FastifyReply<Login>) => reply.code(200).send(session));",
-    'http-success-contract',
-    1,
-  );
-});
-
-void test('reduce can sum or fill a local index without copying the accumulator', () => {
-  const file = 'apps/web/src/domain/rows.ts';
-  const code = 'oxc(no-accumulating-spread)';
-  const invalid = diagnostics(
-    file,
-    `
+const reduceInvalidCheck = queueCodes(
+  'apps/web/src/domain/rows.ts',
+  `
     export const list = rows => rows.reduce((acc, row) => [...acc, row], []);
     export const index = rows => rows.reduce((acc, row) => ({...acc, [row.id]: row}), {});
   `,
-  );
-
-  assert.equal(invalid.filter((rule) => rule === code).length, 2);
-  assert.deepEqual(
-    diagnostics(
-      file,
-      `
+);
+const reduceValidCheck = queueCodes(
+  'apps/web/src/domain/rows.ts',
+  `
     export const total = rows => rows.reduce((sum, row) => sum + row.value, 0);
 
     export const index = rows => new Map(rows.map(row => [row.id, row]));
   `,
-    ),
-    [],
-  );
+);
+
+void test('reduce can sum or fill a local index without copying the accumulator', () => {
+  const code = 'oxc(no-accumulating-spread)';
+
+  assert.equal(reduceInvalidCheck().filter((rule) => rule === code).length, 2);
+  assert.deepEqual(reduceValidCheck(), []);
 });
+
+const duplicateBranchSource =
+  'export function decide(a,b) { if(a) { return 1; } else if(b) { return 1; } return 2; }';
+const duplicateBranchInvalid = queueCodes('apps/api/src/domain/access.ts', duplicateBranchSource);
+const duplicateBranchValid = queueCodes(
+  'apps/api/src/domain/access.ts',
+  duplicateBranchSource.replace('return 1', 'return 0'),
+);
 
 void test('duplicate conditional branches are caught without collapsing different decisions', () => {
-  const file = 'apps/api/src/domain/access.ts';
-  const source =
-    'export function decide(a,b) { if(a) { return 1; } else if(b) { return 1; } return 2; }';
   const rule = 'sonarjs(no-duplicated-branches)';
 
-  assert.ok(diagnostics(file, source).includes(rule));
-  assert.ok(!diagnostics(file, source.replace('return 1', 'return 0')).includes(rule));
+  assert.ok(duplicateBranchInvalid().includes(rule));
+  assert.ok(!duplicateBranchValid().includes(rule));
 });
 
-void test('Node test lint distinguishes empty tests and constant assertions from helpers', () => {
-  const imports = `
+const nodeTestImports = `
     import check, { strictEqual as equal } from 'node:assert/strict';
     import { test as scenario } from 'node:test';
   `;
-
-  for (const file of ['apps/api/src/probe.test.ts', 'apps/web/test/probe.browser.e2e.mjs']) {
-    expectRule(
-      file,
-      imports +
+const meaningfulTestChecks = [
+  'apps/api/src/probe.test.ts',
+  'apps/web/test/probe.browser.e2e.mjs',
+].flatMap((file) =>
+  queueRule(file, 'meaningful-test', [
+    [
+      nodeTestImports +
         `
       scenario('empty', async () => {});
       scenario('trivial', () => { const x = read(); check.ok(true); equal(x, x); check.equal(1, 1); });
     `,
-      'meaningful-test',
       4,
-    );
-    expectRule(
-      file,
-      imports +
+    ],
+    [
+      nodeTestImports +
         `
       scenario('real', () => { check.ok(read()); equal(read(), 1); check.equal(read(), read()); });
       scenario('delegated', verifyFlow);
       function other(check, scenario) { check.ok(true); scenario('different', () => {}); }
     `,
-      'meaningful-test',
       0,
-    );
-  }
+    ],
+  ]),
+);
+
+void test('Node test lint distinguishes empty tests and constant assertions from helpers', () => {
+  assertQueuedRules(meaningfulTestChecks);
 });
+
+const sortInvalidCheck = queueCodes(
+  'apps/web/src/domain/sorting.ts',
+  'export const order = (rows: number[]) => [...rows].sort();',
+  ['--type-aware'],
+);
+const sortComparatorCheck = queueCodes(
+  'apps/web/src/domain/sorting.ts',
+  'export const order = (rows: number[]) => [...rows].sort((a,b) => a-b);',
+  ['--type-aware'],
+);
+const sortStringsCheck = queueCodes(
+  'apps/web/src/domain/sorting.ts',
+  'export const order = (rows: string[]) => [...rows].sort();',
+  ['--type-aware'],
+);
 
 void test('the type-aware configuration requires numeric sort order and accepts strings', () => {
-  const file = 'apps/web/src/domain/sorting.ts';
-
-  const inspect = (source) => diagnostics(file, source, ['--type-aware']);
-
   const rule = 'typescript(require-array-sort-compare)';
 
-  assert.ok(inspect('export const order = (rows: number[]) => [...rows].sort();').includes(rule));
-  assert.ok(
-    !inspect('export const order = (rows: number[]) => [...rows].sort((a,b) => a-b);').includes(
-      rule,
-    ),
-  );
-  assert.ok(!inspect('export const order = (rows: string[]) => [...rows].sort();').includes(rule));
+  assert.ok(sortInvalidCheck().includes(rule));
+  assert.ok(!sortComparatorCheck().includes(rule));
+  assert.ok(!sortStringsCheck().includes(rule));
 });
 
+const siblingKeyExpr = "model.data.board?.id ?? 'pending'";
+const siblingKeyChecks = [
+  [`<><Tags key={${siblingKeyExpr}}/><Types key={${siblingKeyExpr}}/></>`, true],
+  ['<nav><A key="a"/><B key={"a"}/></nav>', true],
+  ['<><Tags key={tagsId}/><Types key={typesId}/></>', false],
+  ['<><A key={next()}/><B key={next()}/></>', false],
+  ['<><div><A key={id}/></div><div><B key={id}/></div></>', false],
+].map(([jsx, expected]) => [
+  jsx,
+  expected,
+  queueCodes('apps/web/src/components/filters.tsx', `export const Filters = () => ${jsx};`),
+]);
+
 void test('sibling keys preserve board identity without reusing it for two filters', () => {
-  const file = 'apps/web/src/components/filters.tsx';
-  const key = "model.data.board?.id ?? 'pending'";
-  const cases = [
-    [`<><Tags key={${key}}/><Types key={${key}}/></>`, true],
-    ['<nav><A key="a"/><B key={"a"}/></nav>', true],
-    ['<><Tags key={tagsId}/><Types key={typesId}/></>', false],
-    ['<><A key={next()}/><B key={next()}/></>', false],
-    ['<><div><A key={id}/></div><div><B key={id}/></div></>', false],
-  ];
-
-  for (const [jsx, expected] of cases) {
-    const codes = diagnostics(file, `export const Filters = () => ${jsx};`);
-
-    assert.equal(codes.includes('atlas(sibling-keys)'), expected, jsx);
+  for (const [jsx, expected, read] of siblingKeyChecks) {
+    assert.equal(read().includes('atlas(sibling-keys)'), expected, jsx);
   }
 });
 
-void test('ordinary collection operations, loop queries and UI transitions pass without AST heuristics', () => {
-  assert.deepEqual(
-    diagnostics(
-      'apps/api/src/time/repo.ts',
-      `import type { Pool } from 'pg';
+const ordinaryRepoCheck = queueCodes(
+  'apps/api/src/time/repo.ts',
+  `import type { Pool } from 'pg';
 
 export async function walk(pool: Pool, ids: string[], start: string | null) {
   for (const id of ids) await pool.query('select $1', [id]);
@@ -833,14 +537,10 @@ export async function walk(pool: Pool, ids: string[], start: string | null) {
   }
 }
 `,
-    ),
-    [],
-  );
-
-  assert.deepEqual(
-    diagnostics(
-      'apps/web/src/domain/records.ts',
-      `export const match = (rows: { id: string }[], tags: { id: string }[]) =>
+);
+const ordinaryRecordsCheck = queueCodes(
+  'apps/web/src/domain/records.ts',
+  `export const match = (rows: { id: string }[], tags: { id: string }[]) =>
   rows.map((row) => tags.find((tag) => tag.id === row.id));
 
 export const single = (rows: { id: string }[], id: string) =>
@@ -861,18 +561,17 @@ export const choices = (mode: boolean) => [
 
 export const reportFilter = { project: 'all', transition: 'all' };
 `,
-    ),
-    [],
-  );
-
-  assert.deepEqual(
-    diagnostics(
-      'apps/web/src/components/motion-probe.tsx',
-      `export const MotionProbe = () => (
+);
+const ordinaryMotionCheck = queueCodes(
+  'apps/web/src/components/motion-probe.tsx',
+  `export const MotionProbe = () => (
   <div className="transition-all focus:transition-[width,opacity]" style={{ transition: 'height 100ms' }} />
 );
 `,
-    ),
-    [],
-  );
+);
+
+void test('ordinary collection operations, loop queries and UI transitions pass without AST heuristics', () => {
+  assert.deepEqual(ordinaryRepoCheck(), []);
+  assert.deepEqual(ordinaryRecordsCheck(), []);
+  assert.deepEqual(ordinaryMotionCheck(), []);
 });

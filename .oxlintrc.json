@@ -11,6 +11,7 @@
     "**/.astro/**",
     "**/.turbo/**",
     ".claude/worktrees/**",
+    ".worktrees/**",
     "output/**",
     "packages/api-contracts/index.d.ts"
   ],
@@ -47,18 +48,9 @@
       "rules": { "atlas/meaningful-test": "error" }
     },
     {
-      "files": ["apps/api/src/{audit,notifications}/store.ts"],
-      "rules": { "atlas/cursor-entrypoints": "error" }
-    },
-    {
-      "files": ["apps/api/src/{company,roles}/{routes,operations}.ts"],
-      "rules": { "atlas/audit-in-command": "error" }
-    },
-    {
       "files": ["apps/api/src/**/*.ts"],
       "rules": {
         "atlas/api-layers": "error",
-        "atlas/http-success-contract": "error",
         "atlas/no-manual-transaction": "error",
         "atlas/no-await-assertion": "error"
       }
@@ -107,20 +99,18 @@
       }
     },
     {
-      "files": ["apps/web/src/**/*.{ts,tsx,js,jsx}", "packages/demos/src/**/*.{ts,tsx,js,jsx}"],
-      "rules": { "atlas/reatom-tracked-read": "error" }
-    },
-    {
       "files": [
         "apps/{web,landing}/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs,astro}",
         "packages/demos/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
       ],
       "rules": {
         "@reatom/unit-naming-rule": "error",
-        "atlas/no-query-mutation-adapter": "error",
         "@reatom/action-data-reset": "error",
         "@reatom/async-rule": "error",
-        "@reatom/field-edit-now": "error",
+        "@reatom/field-edit-now": [
+          "error",
+          { "components": ["ScrollTextarea", "PickerSearchField"] }
+        ],
         "@reatom/react-hooks": "error",
         "no-restricted-imports": [
           "error",
